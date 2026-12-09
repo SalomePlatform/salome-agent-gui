@@ -8,10 +8,13 @@ from PyQt5.QtCore import QThread, pyqtSignal
 
 
 def default_open(config, run_id, *, batch, verbose):
+    import os
     from salome_agent import server_conn
     from salome_agent.conversation import Conversation
 
-    client = server_conn.connect(run_id, hold=True)
+    work_dir = os.path.expanduser(config.get("work_dir") or ".")
+    run_dir = os.path.abspath(os.path.join(work_dir, run_id))
+    client = server_conn.connect(run_id, hold=True, run_dir=run_dir)
     try:
         conv = Conversation(config, client, run_id, batch=batch, verbose=verbose)
     except Exception:

@@ -218,3 +218,32 @@ def test_close_during_a_gate_aborts_it(qtbot):
     w.close()
     qtbot.waitUntil(w.isFinished, timeout=3000)
     assert conv.decision == {"action": "abort"} and rec.get("closed") is True
+
+
+def test_default_open_passes_run_dir_to_server_connect(monkeypatch, tmp_path):
+    from salome_agent import conversation, server_conn
+    from salome_agent_gui.conversation_worker import default_open
+
+    seen = {}
+
+    class FakeClient:
+        def close(self):
+            seen["closed"] = True
+
+    def fake_connect(run_id, *, hold=False, run_dir=None):
+        seen.update(run_id=run_id, hold=hold, run_dir=run_dir)
+        return FakeClient()
+
+    class DummyConv:
+        def __init__(self, config, client, run_id, *, batch, verbose):
+            self.run_dir = seen["run_dir"]
+
+    monkeypatch.setattr(server_conn, "connect", fake_connect)
+    monkeypatch.setattr(conversation, "Conversation", DummyConv)
+
+    conv, close = default_open({"work_dir": str(tmp_path)}, "abc123", batch=False, verbose=0)
+    assert seen["run_id"] == "abc123"
+    assert seen["hold"] is True
+    assert seen["run_dir"] == str(tmp_path / "abc123")
+    close()
+    assert seen["closed"] is True
