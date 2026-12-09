@@ -360,16 +360,20 @@ function resultBlock(vm) {
   const line = el("div", "result-line " + (TONE[vm.status] || "bad"));
   svg(line.appendChild(el("span", "res-ic")), vm.status === "ok" ? "done" : "warn");
   const msg = vm.message || "";
-  const block = msg.includes("\n") || vm.status === "failed" || vm.status === "fatal";
+  const isError = vm.status === "failed" || vm.status === "fatal";
   if (vm.status === "ok") {
     const n = vm.objects.length;
-    line.appendChild(el("span", null, msg || (n ? `Built ${plural(n, "object")}` : "Done")));
+    line.appendChild(el("span", null, n ? `Built ${plural(n, "object")}` : "Done"));
   } else {
     line.appendChild(el("span", null, LEAD[vm.status] || vm.status));
-    if (msg && !block) line.appendChild(el("span", "result-msg", msg));
+    if (msg && !isError && !msg.includes("\n")) line.appendChild(el("span", "result-msg", msg));
   }
   r.appendChild(line);
-  if (msg && block && vm.status !== "ok") r.appendChild(el("div", "err", msg));
+  if (msg) {
+    if (vm.status === "ok") r.appendChild(el("div", "result-body", msg));
+    else if (isError) r.appendChild(el("div", "err", msg));
+    else if (msg.includes("\n")) r.appendChild(el("div", "result-body", msg));
+  }
   for (const w of vm.warnings || []) {
     const row = el("div", "result-warning");
     svg(row.appendChild(el("span", "res-ic")), "warn");
