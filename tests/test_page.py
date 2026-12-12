@@ -172,6 +172,23 @@ def test_result_lists_each_warning_under_the_result_line(qtbot, page):
     assert run_js(qtbot, view, "document.querySelectorAll('.result-warning').length") == 0
 
 
+def test_ok_result_message_renders_regular_weight_below_the_status_line(qtbot, page):
+    view, fake = page
+    msg = "Inspected Mesh_1: 1200 nodes.\nExported to Mesh_1.med. " + EVIL
+    fake.emit("renderTurn", dict(DONE_VM, message=msg))
+    wait_js(qtbot, view, "!!document.querySelector('.result-body')")
+    assert run_js(qtbot, view, "document.querySelector('.result-line').textContent") == \
+        "Built 5 objects"
+    assert run_js(qtbot, view, "document.querySelector('.result-body').textContent") == msg
+    assert run_js(qtbot, view, "getComputedStyle(document.querySelector('.result-body')).fontWeight") \
+        == "400"
+    assert run_js(qtbot, view, "getComputedStyle(document.querySelector('.result-body')).whiteSpace") \
+        == "pre-wrap"
+    assert run_js(qtbot, view, "window.pwned === undefined") is True
+    fake.emit("renderTurn", DONE_VM)
+    wait_js(qtbot, view, "document.querySelector('.result-body') === null")
+
+
 def test_edits_card_lists_changes(qtbot, page):
     view, fake = page
     fake.emit("renderTurn", EDIT_VM)
