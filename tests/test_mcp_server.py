@@ -43,7 +43,7 @@ class FakeClient:
         return {"ok": True, "image": "data:image/png;base64," + base64.b64encode(PNG).decode()}
 
     def list_study(self):
-        return {"objects": [{"name": "sa_abc_box_1", "type": ""}]}
+        return self.replies.get("list_study", {"ok": True, "objects": [{"name": "sa_abc_box_1", "type": ""}]})
 
     def display(self, names):
         return {"ok": True, "shown": names}
@@ -53,6 +53,15 @@ class FakeClient:
 
     def forget(self, names):
         return {"ok": True, "removed": names}
+
+    def rename(self, old_name, new_name, component=None):
+        self.calls.append(("study", "rename", {"old_name": old_name, "new_name": new_name,
+                                               "component": component}))
+        if self.fail:
+            raise self.fail
+        return self.replies.get("study_rename", {
+            "ok": True, "old_name": old_name, "new_name": new_name,
+            "component": component or "GEOM", "entry": "0:1:1:1"})
 
     def close(self):
         self.closed = True
@@ -93,8 +102,8 @@ def test_the_tool_list_is_small_and_marks_what_changes_the_study(tmp_path):
     tools = {t.name: t for t in asyncio.run(server.list_tools())}
     assert set(tools) == {
         "salome_status", "list_cad_tools", "describe_cad_tool", "call_cad_tool", "calc",
-        "view_salome", "list_study", "show_objects", "hide_objects", "delete_objects",
-        "save_salome_script", "release_salome"}
+        "view_salome", "list_study", "show_objects", "hide_objects", "rename_object",
+        "delete_objects", "save_salome_script", "release_salome"}
     assert tools["list_study"].annotations.read_only_hint is True
     assert tools["delete_objects"].annotations.destructive_hint is True
     assert tools["call_cad_tool"].annotations.read_only_hint is False
@@ -366,6 +375,178 @@ def test_deleted_objects_leave_the_script_unless_a_kept_one_needs_them(tmp_path)
     assert "MakeCutList" in session.script()               # recreated with the same name
 
 
+def test_rename_object_routes_session_objects_into_script_and_preexisting_to_study(tmp_path):
+    rename_rec = {
+        "fn": "SetName", "emit": "stmt", "out_vars": [], "publish": None, "recv": "cut_1",
+        "args": [{"kind": "expr", "value": "", "refs": ["cut_1"]}],
+        "code": ("salome.myStudy.NewBuilder().SetName("
+                 "salome.myStudy.FindObjectID(salome.ObjectToID(cut_1)), 'Chassis')"),
+    }
+    rename_rec2 = {
+        **rename_rec,
+        "code": ("salome.myStudy.NewBuilder().SetName("
+                 "salome.myStudy.FindObjectID(salome.ObjectToID(cut_1)), 'Socle')"),
+    }
+    server, session = _built(tmp_path)
+    session.client.replies["rename_object"] = {
+        "ok": True, "name": "cut_1", "old_name": "cut_1", "new_name": "Chassis",
+        "records": [rename_rec]}
+
+    # 1. Rename a session-built object -> routed to geom.rename_object and kept in script
+    r1 = json.loads(text(call(server, "rename_object", {"name": "cut_1", "new_name": "Chassis"})))
+    assert r1["new_name"] == "Chassis"
+    assert session.client.calls[-1] == ("geom", "rename_object",
+                                        {"name": "cut_1", "new_name": "Chassis"})
+    assert "SetName(salome.myStudy.FindObjectID(salome.ObjectToID(cut_1)), 'Chassis')" in session.script()
+
+    # 2. Chained rename by its new display name -> still resolves to canonical handle cut_1
+    session.client.replies["rename_object"] = {
+        "ok": True, "name": "cut_1", "old_name": "Chassis", "new_name": "Socle",
+        "records": [rename_rec2]}
+    r2 = json.loads(text(call(server, "rename_object", {"name": "Chassis", "new_name": "Socle"})))
+    assert r2["new_name"] == "Socle"
+    assert session.client.calls[-1] == ("geom", "rename_object",
+                                        {"name": "cut_1", "new_name": "Socle"})
+
+    # 3. Pre-existing study object -> routed to client.rename()
+    r3 = json.loads(text(call(server, "rename_object",
+                              {"name": "LegacyBox", "new_name": "Boite", "component": "GEOM"})))
+    assert r3["new_name"] == "Boite" and r3["in_script"] is False
+    assert session.client.calls[-1] == ("study", "rename", {
+        "old_name": "LegacyBox", "new_name": "Boite", "component": "GEOM"})
+
+    # 4. Deleting via the display name removes canonical var from save_salome_script
+    call(server, "delete_objects", {"names": ["Socle"]})
+    assert "MakeCutList" not in session.script()
+
+    # 5. Server rename error surfaces as MCP ToolError
+    session.client.replies["study_rename"] = {"ok": False, "error": "no study object named 'Nope'"}
+    err = call(server, "rename_object", {"name": "Nope", "new_name": "X"})
+    assert err.is_error and "no study object" in text(err)
+
+
+def test_rename_object_routes_preexisting_feat362_objects_into_script(tmp_path):
+    """feat/362: pre-existing GEOM, SHAPER/SHAPERSTUDY, and SMESH objects (and mesh
+    groups) discovered via list_study() route to their module's rename_object tool
+    so save_salome_script reproduces the rename even when nothing new was built."""
+    geom_rec = {
+        "fn": "SetName", "emit": "stmt", "out_vars": [], "publish": None, "keep": True,
+        "args": [],
+        "code": ("salome.myStudy.NewBuilder().SetName("
+                 "salome.myStudy.FindObjectID(salome.ObjectToID(find_object('LegacyBox', 'GEOM'))), 'Boite')"),
+    }
+    attach_part = {
+        "fn": "AttachPart", "emit": "stmt", "out_vars": [], "publish": None, "keep": True,
+        "args": [], "code": "shaper_doc = _attach_part('Part_1')",
+    }
+    shaper_rec = {
+        "fn": "rename", "emit": "stmt", "out_vars": [], "publish": None, "keep": True,
+        "args": [], "code": "_rename_in_part(shaper_doc, 'Extrusion_1', 'Corps')",
+    }
+    attach_mesh = {
+        "fn": "AttachMesh", "emit": "stmt", "out_vars": ["_mesh_Mesh_1"], "publish": None,
+        "args": [], "code": "_mesh_Mesh_1 = smesh.Mesh(find_object('Mesh_1', 'SMESH'))",
+    }
+    smesh_rec = {
+        "fn": "SetName", "emit": "stmt", "out_vars": [], "publish": None, "recv": "_mesh_Mesh_1",
+        "keep": True, "args": [],
+        "code": "smesh.SetName(_mesh_Mesh_1.GetMesh(), 'Maillage')",
+    }
+    smesh_grp_rec = {
+        "fn": "SetName", "emit": "stmt", "out_vars": [], "publish": None, "recv": "_mesh_Mesh_1",
+        "keep": True, "args": [],
+        "code": ("for _g in _mesh_Mesh_1.GetGroups():\n"
+                 "    if _g.GetName() == 'Inlet':\n"
+                 "        _g.SetName('Entree')\n"
+                 "        smesh.SetName(_g, 'Entree')\n"
+                 "        break"),
+    }
+    inventory = {"ok": True, "objects": [
+        {"name": "LegacyBox", "component": "GEOM", "entry": "0:1:1:1", "kind": "SOLID",
+         "parent": None, "visible": True, "owned": False},
+        {"name": "Extrusion_1", "component": "SHAPERSTUDY", "entry": "0:1:2:1", "kind": "SOLID",
+         "parent": None, "visible": True, "owned": False},
+        {"name": "Mesh_1", "component": "SMESH", "entry": "0:1:3:1", "kind": "mesh",
+         "parent": None, "visible": True, "owned": False},
+        {"name": "Inlet", "component": "SMESH", "entry": "0:1:3:1:1", "kind": "mesh_group",
+         "parent": "Mesh_1", "visible": None, "owned": False},
+        {"name": "Sub_1", "component": "SMESH", "entry": "0:1:3:1:2", "kind": "submesh",
+         "parent": "Mesh_1", "visible": None, "owned": False},
+        {"name": "Dup", "component": "GEOM", "entry": "0:1:1:2", "kind": "SOLID",
+         "parent": None, "visible": False, "owned": False},
+        {"name": "Dup", "component": "SHAPERSTUDY", "entry": "0:1:2:2", "kind": "SOLID",
+         "parent": None, "visible": True, "owned": False},
+        {"name": "Amb", "component": "GEOM", "entry": "0:1:1:3", "kind": "SOLID",
+         "parent": None, "visible": True, "owned": False},
+        {"name": "Amb", "component": "SMESH", "entry": "0:1:3:2", "kind": "mesh",
+         "parent": None, "visible": True, "owned": False},
+    ]}
+    client = FakeClient(replies={"list_study": inventory})
+    server, session, _ = make(tmp_path, client)
+
+    # 1. Pre-existing GEOM -> geom.rename_object
+    client.replies["rename_object"] = {
+        "ok": True, "name": "Boite", "old_name": "LegacyBox", "new_name": "Boite",
+        "foreign": True, "records": [geom_rec]}
+    r = json.loads(text(call(server, "rename_object", {"name": "LegacyBox", "new_name": "Boite"})))
+    assert r["new_name"] == "Boite" and r["foreign"] is True
+    assert client.calls[-1] == ("geom", "rename_object", {"name": "LegacyBox", "new_name": "Boite"})
+
+    # 2. Pre-existing SHAPERSTUDY -> shaper.rename_object
+    client.replies["rename_object"] = {
+        "ok": True, "name": "Corps", "old_name": "Extrusion_1", "new_name": "Corps",
+        "foreign": True, "records": [attach_part, shaper_rec]}
+    r = json.loads(text(call(server, "rename_object", {"name": "Extrusion_1", "new_name": "Corps"})))
+    assert r["new_name"] == "Corps"
+    assert client.calls[-1] == ("shaper", "rename_object",
+                                {"name": "Extrusion_1", "new_name": "Corps"})
+
+    # 3. Pre-existing SMESH mesh -> smesh.rename_object
+    client.replies["rename_object"] = {
+        "ok": True, "name": "Maillage", "old_name": "Mesh_1", "new_name": "Maillage",
+        "foreign": True, "records": [attach_mesh, smesh_rec]}
+    r = json.loads(text(call(server, "rename_object", {"name": "Mesh_1", "new_name": "Maillage"})))
+    assert r["new_name"] == "Maillage"
+    assert client.calls[-1] == ("smesh", "rename_object", {"name": "Mesh_1", "new_name": "Maillage"})
+
+    # 4. Pre-existing SMESH mesh_group -> smesh.rename_object with parent mesh
+    client.replies["rename_object"] = {
+        "ok": True, "name": "Entree", "mesh": "Mesh_1", "old_name": "Inlet", "new_name": "Entree",
+        "foreign": True, "records": [attach_mesh, smesh_grp_rec]}
+    r = json.loads(text(call(server, "rename_object", {"name": "Inlet", "new_name": "Entree"})))
+    assert r["new_name"] == "Entree"
+    assert client.calls[-1] == ("smesh", "rename_object",
+                                {"name": "Inlet", "new_name": "Entree", "mesh": "Mesh_1"})
+
+    # 5. Submesh falls back to client.rename()
+    r = json.loads(text(call(server, "rename_object", {"name": "Sub_1", "new_name": "SousMaillage"})))
+    assert r["in_script"] is False
+    assert client.calls[-1] == ("study", "rename", {
+        "old_name": "Sub_1", "new_name": "SousMaillage", "component": None})
+
+    # 6. Duplicate name disambiguated by visibility -> routes to SHAPER
+    client.replies["rename_object"] = {
+        "ok": True, "name": "DupNew", "old_name": "Dup", "new_name": "DupNew",
+        "foreign": True, "records": [attach_part, shaper_rec]}
+    call(server, "rename_object", {"name": "Dup", "new_name": "DupNew"})
+    assert client.calls[-1] == ("shaper", "rename_object", {"name": "Dup", "new_name": "DupNew"})
+
+    # 7. Ambiguous duplicate name (both visible) -> ToolError listing components
+    err = call(server, "rename_object", {"name": "Amb", "new_name": "AmbNew"})
+    assert err.is_error and "GEOM" in text(err) and "SMESH" in text(err)
+
+    # 8. save_salome_script succeeds even with no newly built shapes, emitting all foreign renames
+    script = session.script()
+    assert "find_object('LegacyBox', 'GEOM')" in script
+    assert "_attach_part('Part_1')" in script
+    assert "_rename_in_part(shaper_doc, 'Extrusion_1', 'Corps')" in script
+    assert "smesh.SetName(_mesh_Mesh_1.GetMesh(), 'Maillage')" in script
+    assert "_g.SetName('Entree')" in script
+    assert script.count("smesh.Mesh(find_object('Mesh_1', 'SMESH'))") == 1
+    assert "# note: references pre-existing objects in the open study" in script
+    compile(script, "result.py", "exec")
+
+
 def _smesh_rec(fn, code, out=(), refs=(), recv=None):
     # as executor/smesh records them (executor.shaper.state.record): SMESH publishes nothing
     rec = {"fn": fn, "emit": "stmt", "code": code, "out_vars": list(out),
@@ -464,7 +645,7 @@ def test_over_stdio_stray_output_never_reaches_the_protocol(tmp_path):
 
     init, tools, found = asyncio.run(run())
     assert init.server_info.name == "salome-agent" and "SALOME tools" in init.instructions
-    assert len(tools.tools) == 12
+    assert len(tools.tools) == 13
     assert not found.is_error and found.content[0].text == "GUIDE geom"
     err = (tmp_path / "stderr.txt").read_text()
     assert "DEBUG : loading the guide" in err and "raw bytes on fd 1" in err

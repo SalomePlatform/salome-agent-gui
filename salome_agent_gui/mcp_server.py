@@ -141,6 +141,7 @@ class SalomeSession:
         self.run_id = None
         self.calls: list[dict] = []          # {module, tool, args, records}
         self.deleted: set[str] = set()
+        self._aliases: dict[str, tuple[str, str]] = {}  # display_name -> (module, canonical_var)
         self._saved: set[Path] = set()      # files save_script may overwrite
         self.held_elsewhere = None          # set by a SessionPool: who else holds the server
         self.shared = False                 # set by a SessionPool for SHARED_KEY
@@ -170,7 +171,7 @@ class SalomeSession:
                 raise ServerHeld(other) from e
             raise
         self.run_id = run_id
-        self.calls, self.deleted, self._saved = [], set(), set()
+        self.calls, self.deleted, self._aliases, self._saved = [], set(), {}, set()
 
     def _call(self, fn):
         """fn(client) with a session open; a dropped one is reported, never
@@ -270,6 +271,14 @@ class SalomeSession:
                 for rec in records:
                     if isinstance(rec, dict):
                         self.deleted.difference_update(rec.get("publish") or [])
+                if name == "rename_object" and not result.get("foreign"):
+                    var = result.get("name") or args.get("name")
+                    new_name = result.get("new_name") or args.get("new_name")
+                    if var and new_name:
+                        for k, v in list(self._aliases.items()):
+                            if v == (module, var):
+                                self._aliases.pop(k, None)
+                        self._aliases[new_name] = (module, var)
         return result
 
     def list_study(self) -> dict:
@@ -284,10 +293,97 @@ class SalomeSession:
     def hide(self, names: list) -> dict:
         return self._call(lambda c: c.hide(names))
 
+    def _resolve_owner(self, name: str) -> tuple[str, str] | None:
+        """Return (module, canonical_var) if `name` was built in this session."""
+        with self._lock:
+            if name in self._aliases:
+                return self._aliases[name]
+            for call in reversed(self.calls):
+                for rec in call["records"]:
+                    if not isinstance(rec, dict):
+                        continue
+                    if name in (rec.get("out_vars") or ()) or name in (rec.get("publish") or ()):
+                        return call["module"], name
+                if (call["module"] == "smesh"
+                        and call["tool"] in ("group_on_geometry", "groups_from_geometry")):
+                    mesh = call["args"].get("mesh")
+                    group = call["args"].get("group")
+                    if name == group or (mesh and group and name == f"{mesh}_{group}"):
+                        return "smesh", name
+        return None
+
+    def _resolve_study_entry(self, name: str, component: str | None) -> dict | None:
+        """Look up `name` in the rich feat/362 study inventory (returns None if
+        absent or if the server returns legacy flat names)."""
+        inv = self.list_study()
+        if not isinstance(inv, dict) or inv.get("ok") is False:
+            return None
+        objs = [o for o in (inv.get("objects") or ()) if isinstance(o, dict)]
+        matches = [o for o in objs if o.get("name") == name
+                   and (component is None or o.get("component") == component)]
+        if not matches:
+            return None
+        if len(matches) > 1:
+            vis = [o for o in matches if o.get("visible") is True]
+            if len(vis) == 1:
+                return vis[0]
+            comps = ", ".join(sorted({str(o.get("component") or "?") for o in matches}))
+            raise SalomeError(
+                f"multiple study objects named {name!r} ({comps}); "
+                "pass component='GEOM', 'SHAPERSTUDY', 'SHAPER', or 'SMESH'")
+        return matches[0]
+
+    def rename(self, name: str, new_name: str, component: str | None = None) -> dict:
+        owned = self._resolve_owner(name)
+        if owned is not None:
+            module, var = owned
+            r = self.call_tool(module, "rename_object", {"name": var, "new_name": new_name})
+            if not r.get("ok"):
+                raise SalomeError(r.get("error") or f"could not rename {name!r}")
+            return r
+
+        entry = self._resolve_study_entry(name, component)
+        if entry is not None:
+            comp = entry.get("component")
+            kind = entry.get("kind")
+            parent = entry.get("parent")
+            routed: tuple[str, dict] | None = None
+            if comp == "GEOM":
+                routed = ("geom", {"name": name, "new_name": new_name})
+            elif comp in ("SHAPER", "SHAPERSTUDY"):
+                routed = ("shaper", {"name": name, "new_name": new_name})
+            elif comp == "SMESH" and kind != "submesh":
+                targs = {"name": name, "new_name": new_name}
+                if kind == "mesh_group" and parent:
+                    targs["mesh"] = parent
+                routed = ("smesh", targs)
+            if routed is not None:
+                module, targs = routed
+                r = self.call_tool(module, "rename_object", targs)
+                if not r.get("ok"):
+                    raise SalomeError(r.get("error") or f"could not rename {name!r}")
+                return r
+
+        r = self._call(lambda c: c.rename(name, new_name, component=component))
+        if not r.get("ok"):
+            raise SalomeError(r.get("error") or f"could not rename {name!r}")
+        return {**r, "in_script": False,
+                "note": "study object renamed in the live study only "
+                        "(not part of save_salome_script)"}
+
     def forget(self, names: list) -> dict:
         r = self._call(lambda c: c.forget(names))
         with self._lock:
-            self.deleted |= set(r.get("removed") or [])
+            removed = set(r.get("removed") or [])
+            for n in list(removed) + list(names):
+                if n in self._aliases:
+                    _, var = self._aliases.pop(n)
+                    if n in removed:
+                        removed.add(var)
+            for k, (_, var) in list(self._aliases.items()):
+                if var in removed:
+                    self._aliases.pop(k, None)
+            self.deleted |= removed
         return r
 
     # result.py
@@ -539,6 +635,17 @@ def build_server(session: SalomeSession | SessionPool | None = None):
     def hide_objects(names: list[str], ctx: Context) -> str:
         """Hide study objects from the 3D view, by name."""
         return json.dumps(_strip_hidden(guarded(mine(ctx).hide)(names)), default=str)
+
+    @server.tool(annotations=builds, structured_output=False)
+    def rename_object(name: str, new_name: str, ctx: Context,
+                      component: str | None = None) -> str:
+        """Rename an object in SALOME's Object Browser (session-built or pre-existing
+        SHAPER, GEOM, or SMESH object, or any other study object). GEOM, SHAPER, and
+        SMESH renames (including pre-existing objects) are recorded in
+        save_salome_script. Pass `component` ("GEOM", "SHAPERSTUDY", "SHAPER",
+        "SMESH") only if two components hold an object with the same name."""
+        return json.dumps(_strip_hidden(guarded(mine(ctx).rename)(name, new_name, component)),
+                          default=str)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
                                              open_world_hint=False), structured_output=False)
