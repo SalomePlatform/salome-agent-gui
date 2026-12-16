@@ -164,11 +164,14 @@ def test_view_model_edit_ops():
     v.apply(ev("replay", nodes=["n2", "n3"]))
     v.apply(ev("graph_edit", op="add", node="n5", new="make_box"))
     v.apply(ev("graph_edit", op="delete", old=["n6", "n7"]))
+    v.apply(ev("graph_edit", op="rename", node="n8", old="box_1", new="Chassis"))
+    assert v.edits[-1] == "renamed box_1 -> Chassis"
     assert v.to_view_model(0)["edits"] == [
         {"op": "edit", "node": "n2", "param": "dz", "old": "40", "new": "60"},
         {"op": "replay", "nodes": ["n2", "n3"]},
         {"op": "add", "node": "n5", "new": "make_box"},
-        {"op": "delete", "nodes": ["n6", "n7"]}]
+        {"op": "delete", "nodes": ["n6", "n7"]},
+        {"op": "rename", "old": "box_1", "new": "Chassis"}]
 
 
 def test_stage_clock_starts_when_the_previous_stage_ends():

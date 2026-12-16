@@ -225,9 +225,9 @@ SALOME you have open, like the chat window does.
 
 | Tool | What it does |
 |---|---|
-| `list_cad_tools`, `describe_cad_tool`, `call_cad_tool` | The 132 GEOM, SHAPER and SMESH tools, with each module's guide |
+| `list_cad_tools`, `describe_cad_tool`, `call_cad_tool` | The 135 GEOM, SHAPER and SMESH tools, with each module's guide |
 | `calc` | The engine's arithmetic sandbox |
-| `view_salome`, `list_study`, `show_objects`, `hide_objects`, `delete_objects` | Look at and tidy the study |
+| `view_salome`, `list_study`, `show_objects`, `hide_objects`, `rename_object`, `delete_objects` | Look at and tidy the study |
 | `save_salome_script` | A standalone `result.py` that rebuilds what Claude built |
 | `release_salome` | Hands the agent server back to the chat window |
 
