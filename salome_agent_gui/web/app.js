@@ -4,6 +4,7 @@
 // Constant SVG markup only. Everything that comes from the engine or the LLM is
 // set with textContent; never pass it to innerHTML / insertAdjacentHTML.
 const ICON = {
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
   fail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   run: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>',
@@ -364,11 +365,18 @@ function failCard(vm, gate) {
 const UNCHANGED = "No change to the model.";
 const NO_SUMMARY = "done";
 
+const baseName = (path) => path.split("/").pop();
+
 // What an ok turn did, for its status line.
 function outcome(vm) {
   if ((vm.message || "").startsWith(UNCHANGED)) return "No changes to the model";
   if (vm.objects.length) return `Built ${plural(vm.objects.length, "object")}`;
-  const changes = (vm.edits || []).filter((e) => e.op !== "replay");
+  const exports = vm.exports || [];
+  const changes = (vm.edits || []).filter((e) => e.op !== "replay"
+    && !(exports.length && e.op === "add" && e.new === "export_mesh"));
+  if (exports.length && !changes.length) {
+    return exports.length > 1 ? `Exported ${exports.length} files` : `Exported to ${baseName(exports[0])}`;
+  }
   if (!changes.length) return "Done";
   if (changes.length > 1) return `Made ${plural(changes.length, "change")}`;
   const e = changes[0];
@@ -409,6 +417,7 @@ function resultBlock(vm) {
     row.appendChild(el("span", null, w));
     r.appendChild(row);
   }
+  for (const path of vm.exports || []) r.appendChild(el("div", "path", path));
   const underSteps = new Set();
   for (const st of vm.stages) for (const name of st.objects || []) underSteps.add(name);
   if (vm.objects.length && !vm.objects.every((name) => underSteps.has(name))) {
@@ -432,6 +441,15 @@ function resultBlock(vm) {
     svg(b, icon);
     b.appendChild(document.createTextNode(label));
     b.addEventListener("click", () => bridge.openFile(path));
+    files.appendChild(b);
+  }
+  for (const path of vm.exports || []) {
+    const b = el("button", "chip");
+    b.dataset.export = path;
+    b.title = `Open the folder of ${path}`;
+    svg(b, "folder");
+    b.appendChild(document.createTextNode(baseName(path)));
+    b.addEventListener("click", () => bridge.openFolder(path));
     files.appendChild(b);
   }
   if (files.children.length) r.appendChild(files);

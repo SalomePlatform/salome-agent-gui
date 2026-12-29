@@ -219,6 +219,29 @@ def test_ok_status_line_says_what_the_turn_did(qtbot, page, message, objects, ed
                                " || null") == body
 
 
+EXPORT = {"op": "add", "node": "n5", "new": "export_mesh"}
+
+
+@pytest.mark.parametrize("exports, edits, line", [
+    (["/w/r1/mesh_1.med"], [EXPORT], "Exported to mesh_1.med"),
+    (["/w/r1/mesh_1.med", "/w/r1/mesh_1.stl"], [EXPORT, EXPORT], "Exported 2 files"),
+    (["/w/r1/mesh_1.med"], [ADD, EXPORT], "Made 1 change"),
+    ([], [EXPORT], "Made 1 change"),            # an engine that sends no path
+])
+def test_an_export_shows_its_path_and_opens_its_folder(qtbot, page, exports, edits, line):
+    view, fake = page
+    fake.emit("renderTurn", dict(DONE_VM, message="The mesh was exported.", objects=[],
+                                 edits=edits, exports=exports))
+    wait_js(qtbot, view, "!!document.querySelector('.result-line')")
+    assert run_js(qtbot, view, "document.querySelector('.result-line').textContent") == line
+    assert run_js(qtbot, view, "Array.from(document.querySelectorAll('.result .path'))"
+                               ".map((e) => e.textContent)") == exports
+    assert run_js(qtbot, view, "document.querySelectorAll('[data-export]').length") == len(exports)
+    if exports:
+        run_js(qtbot, view, "document.querySelector('[data-export]').click(); true")
+        qtbot.waitUntil(lambda: ("openFolder", exports[0]) in fake.calls, timeout=3000)
+
+
 def test_edits_card_lists_changes(qtbot, page):
     view, fake = page
     fake.emit("renderTurn", EDIT_VM)
