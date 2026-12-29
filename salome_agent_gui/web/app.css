@@ -229,6 +229,7 @@ button { font: inherit; }
 .result { display: flex; flex-direction: column; gap: 8px; }
 .result-line { display: flex; align-items: center; gap: 8px; font-weight: 600; flex-wrap: wrap; }
 .result-line .result-msg { font-weight: 400; color: var(--text-2); }
+.result-body { font-weight: 400; color: var(--text); white-space: pre-wrap; word-break: break-word; }
 .res-ic { display: grid; }
 .res-ic svg { width: 18px; height: 18px; }
 .result-line.ok .res-ic { color: var(--ok); }
