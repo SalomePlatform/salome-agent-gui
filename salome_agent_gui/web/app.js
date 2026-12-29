@@ -359,15 +359,40 @@ function failCard(vm, gate) {
   return card;
 }
 
+// How salome-agent starts the message of a turn that changed nothing
+// (UNCHANGED_PREFIX), and all it says for a turn without a summary.
+const UNCHANGED = "No change to the model.";
+const NO_SUMMARY = "done";
+
+// What an ok turn did, for its status line.
+function outcome(vm) {
+  if ((vm.message || "").startsWith(UNCHANGED)) return "No changes to the model";
+  if (vm.objects.length) return `Built ${plural(vm.objects.length, "object")}`;
+  const changes = (vm.edits || []).filter((e) => e.op !== "replay");
+  if (!changes.length) return "Done";
+  if (changes.length > 1) return `Made ${plural(changes.length, "change")}`;
+  const e = changes[0];
+  if (e.op === "rename") return `Renamed ${e.old} to ${e.new}`;
+  if (e.op === "delete") return `Removed ${plural(e.nodes.length, "step")}`;
+  if (e.op !== "edit") return "Made 1 change";
+  const long = e.old.length > 24 || e.new.length > 24;      // a list of points, say
+  return long ? `Changed ${e.param}` : `Changed ${e.param} from ${e.old} to ${e.new}`;
+}
+
+function okMessage(vm) {
+  const msg = vm.message || "";
+  if (msg === NO_SUMMARY) return "";
+  return msg.startsWith(UNCHANGED) ? msg.slice(UNCHANGED.length).trim() : msg;
+}
+
 function resultBlock(vm) {
   const r = el("div", "result");
   const line = el("div", "result-line " + (TONE[vm.status] || "bad"));
   svg(line.appendChild(el("span", "res-ic")), vm.status === "ok" ? "done" : "warn");
-  const msg = vm.message || "";
+  const msg = vm.status === "ok" ? okMessage(vm) : vm.message || "";
   const isError = vm.status === "failed" || vm.status === "fatal";
   if (vm.status === "ok") {
-    const n = vm.objects.length;
-    line.appendChild(el("span", null, n ? `Built ${plural(n, "object")}` : "Done"));
+    line.appendChild(el("span", null, outcome(vm)));
   } else {
     line.appendChild(el("span", null, LEAD[vm.status] || vm.status));
     if (msg && !isError && !msg.includes("\n")) line.appendChild(el("span", "result-msg", msg));

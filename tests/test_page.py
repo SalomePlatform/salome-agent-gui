@@ -5,6 +5,7 @@ import time
 import pytest
 
 from salome_agent_gui import web_view
+from salome_agent.specialists.amend import UNCHANGED_PREFIX
 from tools.page_fixtures import (BUSY, DONE_VM, EDIT_VM, FAILED_VM, IDLE_NEW, IDLE_OPEN, PLAN_VM,
                                  MODELS_SETTINGS, SETTINGS, STATUS_OFF, STATUS_OK,
                                  VISION_CONFLICTS_VM, FakeBridge, vision_running_vm)
@@ -187,6 +188,35 @@ def test_ok_result_message_renders_regular_weight_below_the_status_line(qtbot, p
     assert run_js(qtbot, view, "window.pwned === undefined") is True
     fake.emit("renderTurn", DONE_VM)
     wait_js(qtbot, view, "document.querySelector('.result-body') === null")
+
+
+RENAME = {"op": "rename", "old": "box_1", "new": "Lid"}
+EDIT_DX = {"op": "edit", "node": "n1", "param": "dx", "old": "10", "new": "20"}
+ADD = {"op": "add", "node": "n4", "new": "make_box"}
+REBUILD = {"op": "replay", "nodes": ["n1", "n2"]}
+
+
+@pytest.mark.parametrize("message, objects, edits, line, body", [
+    ("Two plates.", ["a", "b"], [], "Built 2 objects", "Two plates."),
+    ("done", [], [RENAME], "Renamed box_1 to Lid", None),
+    ("It is a lid now.", [], [RENAME], "Renamed box_1 to Lid", "It is a lid now."),
+    ("done", [], [EDIT_DX, REBUILD], "Changed dx from 10 to 20", None),
+    ("done", [], [dict(EDIT_DX, new="[" + "1.0, " * 20 + "]")], "Changed dx", None),
+    ("done", [], [{"op": "delete", "nodes": ["n1", "n2"]}], "Removed 2 steps", None),
+    ("done", [], [ADD], "Made 1 change", None),
+    ("done", [], [EDIT_DX, REBUILD, RENAME, ADD], "Made 3 changes", None),
+    (UNCHANGED_PREFIX + "The volume is 8 mm3.", [], [], "No changes to the model",
+     "The volume is 8 mm3."),
+    (UNCHANGED_PREFIX, [], [EDIT_DX, EDIT_DX], "No changes to the model", None),
+    ("done", [], [], "Done", None),
+])
+def test_ok_status_line_says_what_the_turn_did(qtbot, page, message, objects, edits, line, body):
+    view, fake = page
+    fake.emit("renderTurn", dict(DONE_VM, message=message, objects=objects, edits=edits))
+    wait_js(qtbot, view, "!!document.querySelector('.result-line')")
+    assert run_js(qtbot, view, "document.querySelector('.result-line').textContent") == line
+    assert run_js(qtbot, view, "(document.querySelector('.result-body') || {}).textContent"
+                               " || null") == body
 
 
 def test_edits_card_lists_changes(qtbot, page):
