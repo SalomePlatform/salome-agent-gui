@@ -425,6 +425,20 @@ def test_rename_object_routes_session_objects_into_script_and_preexisting_to_stu
     assert err.is_error and "no study object" in text(err)
 
 
+def test_an_object_salome_did_not_delete_keeps_its_new_name(tmp_path):
+    server, session = _built(tmp_path)
+    session.client.replies["rename_object"] = {
+        "ok": True, "name": "cut_1", "old_name": "cut_1", "new_name": "Chassis",
+        "records": [{"fn": "SetName", "emit": "stmt", "code": "pass", "out_vars": [],
+                     "publish": None, "recv": "cut_1", "args": []}]}
+    call(server, "rename_object", {"name": "cut_1", "new_name": "Chassis"})
+    session.client.forget = lambda names: {"ok": True, "removed": []}
+    call(server, "delete_objects", {"names": ["Chassis"]})
+    call(server, "rename_object", {"name": "Chassis", "new_name": "Socle"})
+    assert session.client.calls[-1] == ("geom", "rename_object",
+                                        {"name": "cut_1", "new_name": "Socle"})
+
+
 def test_rename_object_routes_preexisting_feat362_objects_into_script(tmp_path):
     """feat/362: pre-existing GEOM, SHAPER/SHAPERSTUDY, and SMESH objects (and mesh
     groups) discovered via list_study() route to their module's rename_object tool

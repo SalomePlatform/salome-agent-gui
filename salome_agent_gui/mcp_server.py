@@ -375,11 +375,7 @@ class SalomeSession:
         r = self._call(lambda c: c.forget(names))
         with self._lock:
             removed = set(r.get("removed") or [])
-            for n in list(removed) + list(names):
-                if n in self._aliases:
-                    _, var = self._aliases.pop(n)
-                    if n in removed:
-                        removed.add(var)
+            removed |= {self._aliases[n][1] for n in removed if n in self._aliases}
             for k, (_, var) in list(self._aliases.items()):
                 if var in removed:
                     self._aliases.pop(k, None)
