@@ -48,6 +48,10 @@ class FakeBridge(QObject):
         self.calls.append(("openFile", path))
 
     @pyqtSlot(str)
+    def openFolder(self, path):
+        self.calls.append(("openFolder", path))
+
+    @pyqtSlot(str)
     def saveSettings(self, text):
         self.calls.append(("saveSettings", json.loads(text)))
 

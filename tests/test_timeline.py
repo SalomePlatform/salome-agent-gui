@@ -93,7 +93,8 @@ def test_view_model_shape_for_a_fresh_plan():
              "reasoning": []}],
         "edits": [], "gate": None, "status": "running", "started_at": None, "elapsed_s": None,
         "message": "", "warnings": [], "objects": [],
-        "files": {"result_py": None, "report_md": None}, "usage": None, "reasoning": {},
+        "files": {"result_py": None, "report_md": None}, "exports": [], "usage": None,
+        "reasoning": {},
         "vision": None}
 
 
@@ -375,3 +376,10 @@ def test_stop_keeps_the_turn_time():
     t[0] = 60.0
     v.apply(ev("turn_done", turn=0, status="failed", message="turn cancelled"))
     assert v.to_view_model(0)["elapsed_s"] == 4.0
+
+
+def test_exported_files_are_listed_once_each():
+    v = RunView()
+    for p in ("/w/r1/a.med", "/w/r1/b.stl", "/w/r1/a.med"):
+        v.apply(ev("file_written", path=p))
+    assert v.to_view_model(0)["exports"] == ["/w/r1/a.med", "/w/r1/b.stl"]

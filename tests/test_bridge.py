@@ -674,3 +674,14 @@ def test_note_before_the_page_is_ready_is_replayed(bridges, cfg_path):
     b.ready()
     items = p.last("replay")["items"]
     assert {"type": "note", "text": "Last loaded config /x.json not found"} in items
+
+
+def test_open_folder_only_opens_the_folder_of_a_file_a_run_exported(qtbot, bridges, cfg_path):
+    opened = []
+    b, p = make(bridges, cfg_path, {}, open_file=opened.append)
+    first_turn(qtbot, b, p)
+    b._current = max(b._turns)
+    b._on_event({"kind": "file_written", "run_id": "r", "data": {"path": "/w/r1/mesh_1.med"}})
+    b.openFolder("/etc/passwd")
+    b.openFolder("/w/r1/mesh_1.med")
+    assert opened == ["/w/r1"]

@@ -69,6 +69,7 @@ class Bridge(QObject):
         self._batch = False
         self._icons: dict[str, str | None] = {}
         self._files: set[str] = set()
+        self._exports: set[str] = set()
         self._polls = 0
         self._poll = QTimer(self)
         self._poll.setInterval(1000)
@@ -291,6 +292,7 @@ class Bridge(QObject):
         for path in (view.result_py, view.report_md):
             if path:
                 self._files.add(path)
+        self._exports.update(view.exports)
         self._render()
         if ev.get("kind") == "fatal":
             message = (ev.get("data") or {}).get("message", "")
@@ -416,6 +418,12 @@ class Bridge(QObject):
     def openFile(self, path: str) -> None:
         if path in self._files:
             self._open_file(path)
+
+    @pyqtSlot(str)
+    def openFolder(self, path: str) -> None:
+        """The folder of an exported file: few desktops can open a mesh itself."""
+        if path in self._exports:
+            self._open_file(str(Path(path).parent))
 
     def request_close(self) -> bool:
         """True: nothing is running, close now. False: the worker was asked to

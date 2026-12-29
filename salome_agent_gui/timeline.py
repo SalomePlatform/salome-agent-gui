@@ -34,6 +34,7 @@ class RunView:
     objects: list[str] = field(default_factory=list)
     result_py: str | None = None
     report_md: str | None = None
+    exports: list[str] = field(default_factory=list)    # paths the export tool wrote
     usage: dict | None = None
     fatal: str | None = None
     aborted: bool = False
@@ -100,6 +101,10 @@ class RunView:
             self.result_py, self.report_md = d.get("result_py"), d.get("report_md")
             self.usage = dict(d["usage"]) if d.get("usage") else None
             self.finished = True
+        elif kind == "file_written":
+            path = str(d.get("path") or "")
+            if path and path not in self.exports:
+                self.exports.append(path)
         elif kind == "graph_edit":
             self.edits.append(_edit_line(d))
             self.edit_ops.append(_edit_op(d))
@@ -228,6 +233,7 @@ class RunView:
             "warnings": list(self.warnings),
             "objects": [short_name(n) for n in self.objects],
             "files": {"result_py": self.result_py, "report_md": self.report_md},
+            "exports": list(self.exports),
             "usage": self.turn_usage(),
             "reasoning": {k: _calls(v) for k, v in self.reasoning.items()
                           if not k.startswith("stage:") and k != "vision"},
