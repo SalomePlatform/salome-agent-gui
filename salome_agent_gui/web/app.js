@@ -313,6 +313,10 @@ function editsCard(vm) {
     } else if (e.op === "delete") {
       li.appendChild(el("span", "old", "removed"));
       li.appendChild(el("code", null, e.nodes.join(", ")));
+    } else if (e.op === "rename") {
+      li.appendChild(el("span", "old", e.old));
+      li.appendChild(el("span", "arrow", "→"));
+      li.appendChild(el("span", "new", e.new));
     } else {
       li.appendChild(el("span", "new", "added"));
       li.appendChild(el("code", null, `${e.node} (${e.new})`));

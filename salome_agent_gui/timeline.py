@@ -252,6 +252,8 @@ def _edit_line(d: dict) -> str:
         return f"edit {d.get('node')}.{d.get('param')}: {d.get('old')} -> {d.get('new')}"
     if d.get("op") == "delete":
         return f"deleted {', '.join(str(n) for n in d.get('old') or [])}"
+    if d.get("op") == "rename":
+        return f"renamed {d.get('old')} -> {d.get('new')}"
     return f"added {d.get('node')} ({d.get('new')})"
 
 
@@ -261,4 +263,6 @@ def _edit_op(d: dict) -> dict:
                 "old": str(d.get("old")), "new": str(d.get("new"))}
     if d.get("op") == "delete":
         return {"op": "delete", "nodes": [str(n) for n in d.get("old") or []]}
+    if d.get("op") == "rename":
+        return {"op": "rename", "old": str(d.get("old")), "new": str(d.get("new"))}
     return {"op": "add", "node": str(d.get("node")), "new": str(d.get("new"))}
