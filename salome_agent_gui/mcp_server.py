@@ -344,19 +344,8 @@ class SalomeSession:
 
         entry = self._resolve_study_entry(name, component)
         if entry is not None:
-            comp = entry.get("component")
-            kind = entry.get("kind")
-            parent = entry.get("parent")
-            routed: tuple[str, dict] | None = None
-            if comp == "GEOM":
-                routed = ("geom", {"name": name, "new_name": new_name})
-            elif comp in ("SHAPER", "SHAPERSTUDY"):
-                routed = ("shaper", {"name": name, "new_name": new_name})
-            elif comp == "SMESH" and kind != "submesh":
-                targs = {"name": name, "new_name": new_name}
-                if kind == "mesh_group" and parent:
-                    targs["mesh"] = parent
-                routed = ("smesh", targs)
+            from salome_agent.study_context import rename_call
+            routed = rename_call(entry, new_name)
             if routed is not None:
                 module, targs = routed
                 r = self.call_tool(module, "rename_object", targs)
@@ -639,7 +628,8 @@ def build_server(session: SalomeSession | SessionPool | None = None):
         SHAPER, GEOM, or SMESH object, or any other study object). GEOM, SHAPER, and
         SMESH renames (including pre-existing objects) are recorded in
         save_salome_script. Pass `component` ("GEOM", "SHAPERSTUDY", "SHAPER",
-        "SMESH") only if two components hold an object with the same name."""
+        "SMESH") only if two components hold an object with the same name, or for an
+        object of another component, which needs it."""
         return json.dumps(_strip_hidden(guarded(mine(ctx).rename)(name, new_name, component)),
                           default=str)
 

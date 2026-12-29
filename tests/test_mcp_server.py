@@ -475,6 +475,7 @@ def test_rename_object_routes_preexisting_feat362_objects_into_script(tmp_path):
                  "        smesh.SetName(_g, 'Entree')\n"
                  "        break"),
     }
+    smesh_sub_rec = {**smesh_grp_rec, "code": "smesh.SetName(_sub, 'SousMaillage')"}
     inventory = {"ok": True, "objects": [
         {"name": "LegacyBox", "component": "GEOM", "entry": "0:1:1:1", "kind": "SOLID",
          "parent": None, "visible": True, "owned": False},
@@ -532,11 +533,13 @@ def test_rename_object_routes_preexisting_feat362_objects_into_script(tmp_path):
     assert client.calls[-1] == ("smesh", "rename_object",
                                 {"name": "Inlet", "new_name": "Entree", "mesh": "Mesh_1"})
 
-    # 5. Submesh falls back to client.rename()
-    r = json.loads(text(call(server, "rename_object", {"name": "Sub_1", "new_name": "SousMaillage"})))
-    assert r["in_script"] is False
-    assert client.calls[-1] == ("study", "rename", {
-        "old_name": "Sub_1", "new_name": "SousMaillage", "component": None})
+    # 5. Submesh -> smesh.rename_object with parent mesh
+    client.replies["rename_object"] = {
+        "ok": True, "name": "SousMaillage", "mesh": "Mesh_1", "old_name": "Sub_1",
+        "new_name": "SousMaillage", "foreign": True, "records": [attach_mesh, smesh_sub_rec]}
+    call(server, "rename_object", {"name": "Sub_1", "new_name": "SousMaillage"})
+    assert client.calls[-1] == ("smesh", "rename_object",
+                                {"name": "Sub_1", "new_name": "SousMaillage", "mesh": "Mesh_1"})
 
     # 6. Duplicate name disambiguated by visibility -> routes to SHAPER
     client.replies["rename_object"] = {
@@ -556,6 +559,7 @@ def test_rename_object_routes_preexisting_feat362_objects_into_script(tmp_path):
     assert "_rename_in_part(shaper_doc, 'Extrusion_1', 'Corps')" in script
     assert "smesh.SetName(_mesh_Mesh_1.GetMesh(), 'Maillage')" in script
     assert "_g.SetName('Entree')" in script
+    assert "smesh.SetName(_sub, 'SousMaillage')" in script
     assert script.count("smesh.Mesh(find_object('Mesh_1', 'SMESH'))") == 1
     assert "# note: references pre-existing objects in the open study" in script
     compile(script, "result.py", "exec")
